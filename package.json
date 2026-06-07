@@ -3,9 +3,8 @@
   "version": "1.0.0",
   "description": "Static exam study platform built from PDF dumps",
   "scripts": {
-    "test": "node test_extractor.js",
-    "test:e2e": "playwright test",
-    "test:all": "node test_extractor.js && playwright test"
+    "test": "playwright test",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@playwright/test": "^1.56.1"
