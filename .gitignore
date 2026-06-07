@@ -1,0 +1,12 @@
+# Test and dev artifacts
+test_extractor.js
+generate_sample_pdf.py
+sample_vmware_exam.pdf
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/

@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Exam Dump Quiz Platform — upload a PDF exam dump and study interactively">
+  <title>ExamDump — Certification Study Platform</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════════════════
+     NAVBAR
+════════════════════════════════════════════════════════ -->
+<nav class="navbar" role="navigation" aria-label="Main navigation">
+  <a class="navbar-brand" href="#" id="nav-dashboard" aria-label="ExamDump Home">
+    <span class="logo-icon" aria-hidden="true">📚</span>
+    ExamDump
+  </a>
+  <button class="nav-btn" id="nav-upload" aria-label="Upload PDF">⬆ Upload</button>
+  <button class="nav-btn" id="nav-search" aria-label="Search questions">🔍 Search</button>
+  <button class="nav-btn" id="nav-stats" aria-label="Statistics">📊 Stats</button>
+  <button class="nav-btn" id="btn-settings" aria-label="Settings">⚙ Settings</button>
+</nav>
+
+<!-- ══════════════════════════════════════════════════════
+     VIEW: UPLOAD
+════════════════════════════════════════════════════════ -->
+<main id="view-upload" class="view" role="main">
+  <div class="upload-wrapper">
+    <div class="upload-hero">
+      <h1>Upload Your Exam Dump</h1>
+      <p>Upload a PDF exam dump to automatically extract questions and start studying.</p>
+    </div>
+    <div class="drop-zone" id="drop-zone" role="button" tabindex="0" aria-label="Drop PDF file here or click to browse"
+         onkeydown="if(event.key==='Enter'||event.key===' ')this.click()">
+      <span class="upload-icon" aria-hidden="true">📄</span>
+      <h3>Drop your PDF here</h3>
+      <p>or click to browse files</p>
+      <input type="file" id="file-input" accept=".pdf" class="sr-only" aria-label="Select PDF file">
+    </div>
+    <p class="upload-info">Supports PDF text-based exam dumps. Max file size: 200 MB.</p>
+  </div>
+</main>
+
+<!-- ══════════════════════════════════════════════════════
+     VIEW: EXTRACTING
+════════════════════════════════════════════════════════ -->
+<div id="view-extracting" class="view" role="main" aria-live="polite">
+  <div class="extracting-wrapper" id="extraction-status">
+    <h2>Extracting Questions…</h2>
+    <p class="text-muted" id="progress-label">Initializing…</p>
+    <div class="progress-track" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+      <div class="progress-bar" id="progress-bar"></div>
+    </div>
+    <div id="extraction-report"></div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     VIEW: RESUME
+════════════════════════════════════════════════════════ -->
+<div id="view-resume" class="view" role="main">
+  <div class="resume-wrapper">
+    <h2>Resume Previous Session?</h2>
+    <div class="resume-meta">
+      <span>Question bank: <strong id="resume-count">—</strong> questions</span>
+      <span>Mode: <strong id="resume-mode">—</strong></span>
+      <span>Progress: <strong id="resume-progress">—</strong></span>
+    </div>
+    <div class="resume-actions">
+      <button class="btn btn-primary" id="btn-resume-yes">Resume Session</button>
+      <button class="btn btn-secondary" id="btn-resume-no">Start Fresh</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     VIEW: DASHBOARD
+════════════════════════════════════════════════════════ -->
+<div id="view-dashboard" class="view" role="main">
+  <div class="container">
+    <div class="dash-header">
+      <h1>Dashboard</h1>
+      <div class="flex gap-2 items-center">
+        <span class="text-sm text-muted">Loaded: <strong id="dash-upload-date">—</strong></span>
+        <button class="btn btn-secondary btn-sm" id="btn-upload-new">⬆ New File</button>
+      </div>
+    </div>
+
+    <!-- Stats bar -->
+    <div class="dash-stats-bar" role="region" aria-label="Study statistics">
+      <div class="dash-stat-card">
+        <div class="ds-value" id="dash-total">—</div>
+        <div class="ds-label">Questions</div>
+      </div>
+      <div class="dash-stat-card">
+        <div class="ds-value" style="color:var(--success)" id="dash-correct">—</div>
+        <div class="ds-label">Correct</div>
+      </div>
+      <div class="dash-stat-card">
+        <div class="ds-value" style="color:var(--error)" id="dash-incorrect">—</div>
+        <div class="ds-label">Incorrect</div>
+      </div>
+      <div class="dash-stat-card">
+        <div class="ds-value" id="dash-pct">—</div>
+        <div class="ds-label">Score %</div>
+      </div>
+      <div class="dash-stat-card">
+        <div class="ds-value" style="color:var(--warning)" id="dash-weak">—</div>
+        <div class="ds-label">Weak Questions</div>
+      </div>
+    </div>
+
+    <!-- Action cards -->
+    <div class="dash-actions" role="region" aria-label="Study modes">
+      <button class="dash-action-card" id="btn-start-exam" aria-label="Start Exam Mode">
+        <span class="dash-action-icon" aria-hidden="true">📝</span>
+        <span class="dash-action-title">Exam Mode</span>
+        <span class="dash-action-desc">Timed exam experience. No answers shown until finish.</span>
+      </button>
+      <button class="dash-action-card" id="btn-start-study" aria-label="Start Study Mode">
+        <span class="dash-action-icon" aria-hidden="true">📖</span>
+        <span class="dash-action-title">Study Mode</span>
+        <span class="dash-action-desc">Immediate feedback with explanations and mnemonics.</span>
+      </button>
+      <button class="dash-action-card" id="btn-start-review" aria-label="Start Review Mode">
+        <span class="dash-action-icon" aria-hidden="true">🔄</span>
+        <span class="dash-action-title">Review Mode</span>
+        <span class="dash-action-desc">Review all, wrong, correct, or flagged questions.</span>
+      </button>
+      <button class="dash-action-card" id="btn-start-weak" aria-label="Practice Weak Areas">
+        <span class="dash-action-icon" aria-hidden="true">🎯</span>
+        <span class="dash-action-title">Practice Weak Areas</span>
+        <span class="dash-action-desc">Spaced repetition on questions you missed or flagged.</span>
+      </button>
+      <button class="dash-action-card" id="btn-go-stats" aria-label="View Statistics">
+        <span class="dash-action-icon" aria-hidden="true">📊</span>
+        <span class="dash-action-title">Statistics</span>
+        <span class="dash-action-desc">Detailed performance analysis and trends.</span>
+      </button>
+      <button class="dash-action-card" id="btn-go-search" aria-label="Search Questions">
+        <span class="dash-action-icon" aria-hidden="true">🔍</span>
+        <span class="dash-action-title">Search</span>
+        <span class="dash-action-desc">Find any question, answer, or keyword instantly.</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     VIEW: QUIZ
+════════════════════════════════════════════════════════ -->
+<div id="view-quiz" class="view" role="main" aria-label="Quiz">
+  <!-- Top bar -->
+  <div class="quiz-topbar">
+    <div class="quiz-topbar-left">
+      <button class="btn btn-secondary btn-sm" id="btn-back-quiz" aria-label="Exit quiz">← Exit</button>
+      <span class="quiz-mode-pill" id="quiz-mode-label" aria-live="polite">STUDY</span>
+      <span class="quiz-counter" aria-live="polite">
+        Question <strong id="quiz-current">1</strong> of <strong id="quiz-total">?</strong>
+      </span>
+    </div>
+    <div class="quiz-topbar-right">
+      <span class="timer-display" id="timer-display" role="timer" aria-label="Time elapsed">00:00:00</span>
+      <button class="btn-flag" id="btn-flag" aria-label="Flag this question">⚐ Flag</button>
+      <button class="btn btn-danger btn-sm" id="btn-end-exam" aria-label="End exam">End</button>
+    </div>
+  </div>
+
+  <!-- Progress bar -->
+  <div class="progress-track-thin" role="progressbar" aria-label="Quiz progress" aria-valuemin="0" aria-valuemax="100">
+    <div class="progress-bar-accent" id="quiz-progress-bar"></div>
+  </div>
+
+  <!-- Body -->
+  <div class="quiz-body">
+
+    <!-- Question meta -->
+    <div class="question-meta">
+      <span class="badge" id="question-type-badge">Single Choice</span>
+      <span class="badge badge-source" id="question-source-page">Page —</span>
+      <span class="badge badge-id" id="question-id-label">Q0001</span>
+    </div>
+
+    <!-- Question card -->
+    <div class="question-card" role="article">
+      <div class="question-text" id="question-text" aria-live="polite"></div>
+      <div class="choices-container" id="choices-container" role="group" aria-label="Answer choices"></div>
+    </div>
+
+    <!-- Answer panel (hidden until answered) -->
+    <div class="answer-panel hidden" id="answer-panel" aria-live="polite">
+      <div id="answer-verdict" class="verdict"></div>
+
+      <div class="answer-section">
+        <div class="answer-section-label">Official Answer</div>
+        <div id="answer-correct"></div>
+      </div>
+
+      <div id="answer-explanation"></div>
+
+      <!-- Source Verification Panel -->
+      <div class="source-verification" id="source-verification-panel">
+        <div class="source-verification-header">
+          <span class="source-verification-title">Source Verification</span>
+          <span id="source-page-ref" class="source-page-ref"></span>
+          <button class="btn btn-sm btn-ghost" id="btn-toggle-source" style="margin-left:auto;font-size:12px" aria-label="Toggle source block">Hide</button>
+        </div>
+        <pre class="source-block" id="source-block-text"></pre>
+      </div>
+
+      <!-- Mnemonic -->
+      <div class="mnemonic-wrapper hidden" id="answer-mnemonic">
+        <div class="mnemonic-header">AI Generated Memory Aid</div>
+        <div class="mnemonic-body" id="mnemonic-text"></div>
+      </div>
+    </div>
+
+    <!-- Navigation -->
+    <div class="quiz-nav">
+      <button class="btn btn-secondary" id="btn-prev" aria-label="Previous question">← Prev</button>
+      <div class="quiz-nav-center">
+        <button class="btn btn-primary" id="btn-submit" aria-label="Submit answer">Submit Answer</button>
+      </div>
+      <button class="btn btn-primary" id="btn-next" aria-label="Next question">Next →</button>
+    </div>
+
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     VIEW: RESULTS
+════════════════════════════════════════════════════════ -->
+<div id="view-results" class="view" role="main">
+  <div class="container">
+    <div class="results-header">
+      <h1>Exam Complete</h1>
+    </div>
+
+    <div class="score-card">
+      <div class="score-circle-wrap">
+        <div class="score-circle" id="score-circle" aria-label="Score">
+          <span id="results-score">0%</span>
+        </div>
+      </div>
+      <div class="score-details">
+        <div class="score-detail">
+          <div class="sd-val" style="color:var(--success)" id="results-correct">—</div>
+          <div class="sd-label">Correct</div>
+        </div>
+        <div class="score-detail">
+          <div class="sd-val" style="color:var(--error)" id="results-incorrect">—</div>
+          <div class="sd-label">Incorrect</div>
+        </div>
+        <div class="score-detail">
+          <div class="sd-val" id="results-total">—</div>
+          <div class="sd-label">Total</div>
+        </div>
+        <div class="score-detail">
+          <div class="sd-val" id="results-time">—</div>
+          <div class="sd-label">Time</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="results-sections">
+      <div class="results-section">
+        <h3>Weak Areas</h3>
+        <ul id="results-weak-list"></ul>
+      </div>
+      <div class="results-section">
+        <h3>Most Missed Questions</h3>
+        <ul id="results-missed-list"></ul>
+      </div>
+    </div>
+
+    <div class="results-actions">
+      <button class="btn btn-primary" id="btn-review-results">Review Answers</button>
+      <button class="btn btn-ghost" id="btn-practice-weak">Practice Weak Areas</button>
+      <button class="btn btn-secondary" id="btn-back-dashboard-results">Dashboard</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     VIEW: STATS
+════════════════════════════════════════════════════════ -->
+<div id="view-stats" class="view" role="main">
+  <div class="container">
+    <div class="page-header">
+      <button class="btn btn-secondary btn-sm" id="btn-back-stats">← Back</button>
+      <h1>Statistics</h1>
+    </div>
+
+    <div class="stats-grid" role="region" aria-label="Performance statistics">
+      <div class="stats-card"><div class="stats-val" id="stats-total">—</div><div class="stats-label">Total Questions</div></div>
+      <div class="stats-card"><div class="stats-val" style="color:var(--success)" id="stats-correct">—</div><div class="stats-label">Correct</div></div>
+      <div class="stats-card"><div class="stats-val" style="color:var(--error)" id="stats-incorrect">—</div><div class="stats-label">Incorrect</div></div>
+      <div class="stats-card"><div class="stats-val" style="color:var(--text3)" id="stats-unanswered">—</div><div class="stats-label">Unanswered</div></div>
+      <div class="stats-card"><div class="stats-val" id="stats-pct">—</div><div class="stats-label">Accuracy %</div></div>
+      <div class="stats-card"><div class="stats-val" id="stats-avg-time">—</div><div class="stats-label">Avg Time / Q</div></div>
+    </div>
+
+    <div class="stats-table-wrap">
+      <h3>Performance by Question Type</h3>
+      <table>
+        <thead><tr><th>Type</th><th>Correct</th><th>Incorrect</th><th>Accuracy</th></tr></thead>
+        <tbody id="stats-type-table"></tbody>
+      </table>
+    </div>
+
+    <div class="stats-table-wrap">
+      <h3>Most Missed Questions</h3>
+      <ul id="stats-weak-list" style="list-style:none;padding:0"></ul>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     VIEW: SEARCH
+════════════════════════════════════════════════════════ -->
+<div id="view-search" class="view" role="main">
+  <div class="container">
+    <div class="page-header">
+      <button class="btn btn-secondary btn-sm" id="btn-back-search">← Back</button>
+      <h1>Search Questions</h1>
+    </div>
+    <div class="search-bar-wrap">
+      <span class="search-icon" aria-hidden="true">🔍</span>
+      <input type="search" id="search-input" class="search-input"
+             placeholder="Search question text, answers, explanations…"
+             aria-label="Search questions" autocomplete="off">
+    </div>
+    <div id="search-results" role="list" aria-label="Search results"></div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     MODAL: REVIEW OPTIONS
+════════════════════════════════════════════════════════ -->
+<div id="modal-review" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Review options">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Review Mode</h2>
+      <button class="modal-close" id="btn-close-review-modal" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="btn-review-all">📋 All Questions</button>
+      <button class="btn btn-secondary" id="btn-review-wrong">✗ Wrong Answers Only</button>
+      <button class="btn btn-secondary" id="btn-review-correct">✓ Correct Answers Only</button>
+      <button class="btn btn-secondary" id="btn-review-flagged">⚑ Flagged Questions Only</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     MODAL: QUESTION DETAIL (from search)
+════════════════════════════════════════════════════════ -->
+<div id="modal-question" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Question detail">
+  <div class="modal-box" style="max-width:680px">
+    <div class="modal-header">
+      <h2>
+        <span id="modal-q-id"></span>
+        <span class="badge text-sm" id="modal-q-type" style="margin-left:8px"></span>
+      </h2>
+      <button class="modal-close" id="btn-close-modal-q" aria-label="Close">✕</button>
+    </div>
+
+    <div class="modal-q-section">
+      <div class="modal-q-label">Question</div>
+      <div id="modal-q-text"></div>
+    </div>
+
+    <div class="modal-q-section">
+      <div class="modal-q-label">Choices</div>
+      <div id="modal-q-choices" class="choices-container"></div>
+    </div>
+
+    <div class="modal-q-section">
+      <div class="modal-q-label">Official Answer</div>
+      <div id="modal-q-answer" class="font-bold" style="color:var(--success)"></div>
+    </div>
+
+    <div class="modal-q-section">
+      <div class="modal-q-label">Official Explanation</div>
+      <div id="modal-q-explanation" class="text-sm" style="color:var(--text2)"></div>
+    </div>
+
+    <div class="modal-q-section">
+      <div class="modal-q-label">Source Verification (Page <span id="modal-q-page"></span>)</div>
+      <pre id="modal-q-source" class="modal-q-source-block"></pre>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     MODAL: SETTINGS
+════════════════════════════════════════════════════════ -->
+<div id="modal-settings" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Settings</h2>
+      <button class="modal-close" id="btn-close-settings" aria-label="Close">✕</button>
+    </div>
+
+    <div class="setting-group">
+      <label class="setting-label" for="setting-theme">Theme</label>
+      <select class="setting-select" id="setting-theme">
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </div>
+
+    <div class="setting-group">
+      <label class="setting-label" for="setting-api-key">AI API Key (optional)</label>
+      <input type="password" class="setting-input" id="setting-api-key" placeholder="sk-…" autocomplete="off">
+      <p class="setting-hint">Optional: enables AI-generated memory aids. Key stored locally in your browser only — never transmitted anywhere except to the AI provider.</p>
+    </div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn btn-primary" id="btn-save-settings">Save Settings</button>
+      <button class="btn btn-danger" id="btn-clear-data">⚠ Clear All Data</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     SCRIPTS
+════════════════════════════════════════════════════════ -->
+<script src="storage.js"></script>
+<script src="analytics.js"></script>
+<script src="pdf-parser.js"></script>
+<script src="extractor.js"></script>
+<script src="quiz-engine.js"></script>
+<script src="app.js"></script>
+
+</body>
+</html>

@@ -1,0 +1,691 @@
+/**
+ * app.js — Main application controller
+ * Manages views, events, and ties all modules together.
+ */
+(async () => {
+  'use strict';
+
+  // ── DOM helpers ──────────────────────────────────────────────────────────────
+  const $ = id => document.getElementById(id);
+  const $$ = sel => document.querySelectorAll(sel);
+  const el = (tag, cls, html) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html !== undefined) e.innerHTML = html;
+    return e;
+  };
+
+  // ── Views ─────────────────────────────────────────────────────────────────────
+  const views = $$('.view');
+  function showView(id) {
+    views.forEach(v => v.classList.toggle('active', v.id === id));
+    window.scrollTo(0, 0);
+  }
+
+  // ── State ─────────────────────────────────────────────────────────────────────
+  let timerInterval = null;
+  let questionTimer = 0;
+  let totalTimer = 0;
+  let currentQuestions = [];
+  let settings = Storage.getSettings();
+
+  // ── Boot ──────────────────────────────────────────────────────────────────────
+  async function boot() {
+    applyTheme(settings.theme);
+    const count = Storage.getQuestionCountSync();
+    if (count > 0) {
+      // Ask to resume
+      const session = Storage.getSession();
+      if (session) {
+        showResumeDialog(session, count);
+      } else {
+        showDashboard();
+      }
+    } else {
+      showView('view-upload');
+    }
+  }
+
+  // ── Resume dialog ─────────────────────────────────────────────────────────────
+  function showResumeDialog(session, count) {
+    $('resume-count').textContent = count;
+    $('resume-mode').textContent = session.mode || 'exam';
+    $('resume-progress').textContent = `Question ${(session.current || 0) + 1} of ${session.questionIds?.length || '?'}`;
+    showView('view-resume');
+  }
+
+  $('btn-resume-yes')?.addEventListener('click', async () => {
+    const state = await QuizEngine.resume();
+    if (state) startQuizUI(state);
+    else showDashboard();
+  });
+
+  $('btn-resume-no')?.addEventListener('click', () => {
+    Storage.clearSession();
+    showDashboard();
+  });
+
+  // ── Upload ────────────────────────────────────────────────────────────────────
+  const dropZone = $('drop-zone');
+  const fileInput = $('file-input');
+
+  dropZone?.addEventListener('click', () => fileInput?.click());
+  dropZone?.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+  dropZone?.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+  dropZone?.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('drag-over');
+    const file = e.dataTransfer.files[0];
+    if (file) handleFileUpload(file);
+  });
+  fileInput?.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (file) handleFileUpload(file);
+  });
+
+  async function handleFileUpload(file) {
+    showProgress('Initializing PDF parser…', 0);
+    showView('view-extracting');
+    try {
+      // Parse PDF
+      const parsed = await PDFParser.parse(file, (page, total) => {
+        showProgress(`Extracting text… page ${page}/${total}`, Math.round((page / total) * 50));
+      });
+
+      showProgress('Analyzing questions…', 55);
+
+      // Extract questions
+      const result = Extractor.extract(parsed, (i, total) => {
+        showProgress(`Processing question block ${i}/${total}…`, 55 + Math.round((i / total) * 40));
+      });
+
+      showProgress('Saving question bank…', 97);
+
+      if (result.questions.length === 0) {
+        showExtractionError('No valid questions could be extracted from this PDF. Make sure the file is a text-based exam dump (not scanned images) with clear Answer: labels.');
+        return;
+      }
+
+      await Storage.saveQuestions(result.questions);
+      showProgress('Done!', 100);
+      showExtractionReport(result.report);
+
+    } catch (err) {
+      showExtractionError(err.message);
+    }
+  }
+
+  function showProgress(msg, pct) {
+    const bar = $('progress-bar');
+    const label = $('progress-label');
+    if (bar) bar.style.width = pct + '%';
+    if (label) label.textContent = msg;
+  }
+
+  function showExtractionError(msg) {
+    showView('view-extracting');
+    $('extraction-status')?.classList.add('error');
+    showProgress('Extraction failed', 0);
+    const report = $('extraction-report');
+    if (report) {
+      report.innerHTML = `<div class="error-box"><strong>Error:</strong> ${escHtml(msg)}</div>
+      <button class="btn btn-secondary" id="btn-try-again">Try Another File</button>`;
+      $('btn-try-again')?.addEventListener('click', () => showView('view-upload'));
+    }
+  }
+
+  function showExtractionReport(report) {
+    const container = $('extraction-report');
+    if (!container) return;
+
+    const warnHtml = report.warnings.length
+      ? `<details><summary>${report.warnings.length} warning(s)</summary><ul>${report.warnings.map(w => `<li>${escHtml(w)}</li>`).join('')}</ul></details>`
+      : '';
+
+    const skipHtml = report.skipReasons.length
+      ? `<details><summary>${report.skipReasons.length} skipped question(s)</summary><ul>${report.skipReasons.map(w => `<li>${escHtml(w)}</li>`).join('')}</ul></details>`
+      : '';
+
+    container.innerHTML = `
+      <div class="report-grid">
+        <div class="report-stat"><span class="stat-num">${report.extracted}</span><span class="stat-label">Extracted</span></div>
+        <div class="report-stat"><span class="stat-num">${report.skipped}</span><span class="stat-label">Skipped</span></div>
+        <div class="report-stat"><span class="stat-num">${report.duplicates}</span><span class="stat-label">Duplicates removed</span></div>
+        <div class="report-stat"><span class="stat-num">${report.totalBlocks}</span><span class="stat-label">Total blocks</span></div>
+      </div>
+      ${warnHtml}${skipHtml}
+      <div class="report-actions">
+        <button class="btn btn-primary" id="btn-go-dashboard">Start Studying</button>
+        <button class="btn btn-secondary" id="btn-upload-another">Upload Another File</button>
+      </div>`;
+
+    $('btn-go-dashboard')?.addEventListener('click', showDashboard);
+    $('btn-upload-another')?.addEventListener('click', () => showView('view-upload'));
+  }
+
+  // ── Dashboard ─────────────────────────────────────────────────────────────────
+  async function showDashboard() {
+    showView('view-dashboard');
+    const count = await Storage.getQuestionCount();
+    const stats = Storage.getStats();
+    const lastUpload = Storage.getLastUpload();
+    const weakCount = Storage.getWeakQuestions().length;
+
+    $('dash-total').textContent = count;
+    $('dash-correct').textContent = stats?.correct ?? '—';
+    $('dash-incorrect').textContent = stats?.incorrect ?? '—';
+    $('dash-pct').textContent = stats ? stats.percentage + '%' : '—';
+    $('dash-weak').textContent = weakCount;
+    $('dash-upload-date').textContent = lastUpload ? new Date(lastUpload).toLocaleDateString() : '—';
+  }
+
+  $('btn-start-exam')?.addEventListener('click', () => startSession(QuizEngine.MODES.EXAM));
+  $('btn-start-study')?.addEventListener('click', () => startSession(QuizEngine.MODES.STUDY));
+  $('btn-start-review')?.addEventListener('click', () => showReviewOptions());
+  $('btn-start-weak')?.addEventListener('click', () => startSession(QuizEngine.MODES.WEAK));
+  $('btn-go-stats')?.addEventListener('click', showStatsView);
+  $('btn-go-search')?.addEventListener('click', () => showView('view-search'));
+  $('btn-upload-new')?.addEventListener('click', () => showView('view-upload'));
+
+  // ── Review options modal ─────────────────────────────────────────────────────
+  function showReviewOptions() {
+    $('modal-review').classList.remove('hidden');
+  }
+  $('btn-review-all')?.addEventListener('click', () => { closeModal('modal-review'); startSession(QuizEngine.MODES.REVIEW, {}); });
+  $('btn-review-wrong')?.addEventListener('click', () => { closeModal('modal-review'); startSession(QuizEngine.MODES.REVIEW, { correct: false }); });
+  $('btn-review-correct')?.addEventListener('click', () => { closeModal('modal-review'); startSession(QuizEngine.MODES.REVIEW, { correct: true }); });
+  $('btn-review-flagged')?.addEventListener('click', () => { closeModal('modal-review'); startSession(QuizEngine.MODES.REVIEW, { flagged: true }); });
+  $('btn-close-review-modal')?.addEventListener('click', () => closeModal('modal-review'));
+
+  function closeModal(id) { $(id)?.classList.add('hidden'); }
+
+  // ── Start session ─────────────────────────────────────────────────────────────
+  async function startSession(mode, options = {}) {
+    const state = await QuizEngine.start(mode, options);
+    if (!state || state.questions.length === 0) {
+      alert('No questions available for this mode.');
+      return;
+    }
+    startQuizUI(state);
+  }
+
+  // ── Quiz UI ───────────────────────────────────────────────────────────────────
+  function startQuizUI(state) {
+    currentQuestions = state.questions;
+    showView('view-quiz');
+    $('quiz-mode-label').textContent = state.mode.toUpperCase();
+    $('quiz-total').textContent = currentQuestions.length;
+    startTimers();
+    renderQuestion();
+  }
+
+  function startTimers() {
+    clearInterval(timerInterval);
+    totalTimer = 0;
+    questionTimer = 0;
+    timerInterval = setInterval(() => {
+      totalTimer++;
+      questionTimer++;
+      const s = totalTimer;
+      $('timer-display').textContent = `${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor((s%3600)/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+    }, 1000);
+  }
+
+  function renderQuestion() {
+    const state = QuizEngine.getState();
+    if (!state) return;
+    const q = QuizEngine.currentQuestion();
+    if (!q) return;
+    questionTimer = 0;
+
+    const idx = state.current;
+    $('quiz-current').textContent = idx + 1;
+
+    // Progress bar
+    const pct = Math.round(((idx + 1) / currentQuestions.length) * 100);
+    $('quiz-progress-bar').style.width = pct + '%';
+
+    // Flag button
+    const isFlagged = !!state.flags[q.id];
+    $('btn-flag').classList.toggle('flagged', isFlagged);
+    $('btn-flag').textContent = isFlagged ? '⚑ Flagged' : '⚐ Flag';
+
+    // Navigation
+    $('btn-prev').disabled = idx === 0;
+    $('btn-next').disabled = false;
+    const isLast = idx === currentQuestions.length - 1;
+    $('btn-next').textContent = isLast ? 'Finish' : 'Next →';
+
+    // Question type badge
+    const typeBadge = { single:'Single Choice', multiple:'Multiple Choice', ordering:'Ordering', dragdrop:'Drag & Drop', image:'Image-Based' };
+    $('question-type-badge').textContent = typeBadge[q.type] || q.type;
+    $('question-source-page').textContent = `Page ${q.sourcePage}`;
+    $('question-id-label').textContent = q.id;
+
+    // Question text
+    $('question-text').innerHTML = formatText(q.question);
+
+    // Choices
+    renderChoices(q, state);
+
+    // Hide answer panel
+    $('answer-panel').classList.add('hidden');
+    $('btn-submit').classList.remove('hidden');
+    $('btn-submit').disabled = false;
+    $('btn-submit').textContent = 'Submit Answer';
+
+    // If already answered in study/review mode, re-show answer
+    const prevAnswer = state.answers[q.id];
+    if (prevAnswer && state.mode !== QuizEngine.MODES.EXAM) {
+      showAnswerPanel(q, prevAnswer.userAnswer, prevAnswer.correct, state.mode);
+    }
+  }
+
+  function renderChoices(q, state) {
+    const container = $('choices-container');
+    container.innerHTML = '';
+
+    if (q.type === 'ordering') {
+      renderOrderingChoices(q, container, state);
+      return;
+    }
+    if (q.type === 'dragdrop') {
+      renderDragDropChoices(q, container, state);
+      return;
+    }
+
+    const isMultiple = q.type === 'multiple';
+    const prevAnswer = state.answers[q.id];
+
+    q.choices.forEach(choice => {
+      const isSelected = prevAnswer?.userAnswer?.includes(choice.letter);
+      const inputType = isMultiple ? 'checkbox' : 'radio';
+      const item = el('label', `choice-item ${isSelected ? 'selected' : ''}`);
+      item.innerHTML = `
+        <input type="${inputType}" name="choice" value="${escHtml(choice.letter)}" ${isSelected ? 'checked' : ''}>
+        <span class="choice-letter">${escHtml(choice.letter)}</span>
+        <span class="choice-text">${formatText(choice.text)}</span>`;
+      item.addEventListener('change', () => {
+        $$('.choice-item').forEach(i => i.classList.remove('selected'));
+        if (isMultiple) {
+          $$('input[name="choice"]:checked').forEach(cb => cb.closest('.choice-item').classList.add('selected'));
+        } else {
+          item.classList.add('selected');
+        }
+      });
+      container.appendChild(item);
+    });
+
+    if (q.type === 'image') {
+      const note = el('div', 'image-note', '<em>Note: Image-based question. Refer to the exhibit in your PDF.</em>');
+      container.insertBefore(note, container.firstChild);
+    }
+  }
+
+  function renderOrderingChoices(q, container, state) {
+    const prevAnswer = state.answers[q.id];
+    const items = prevAnswer ? [...prevAnswer.userAnswer] : q.choices.map(c => c.letter);
+
+    const list = el('ul', 'ordering-list');
+    list.id = 'ordering-list';
+    items.forEach(letter => {
+      const choice = q.choices.find(c => c.letter === letter);
+      if (!choice) return;
+      const li = el('li', 'ordering-item', `<span class="drag-handle">⠿</span><span class="ordering-letter">${escHtml(letter)}</span><span>${formatText(choice.text)}</span>`);
+      li.dataset.letter = letter;
+      li.draggable = true;
+      li.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', letter); li.classList.add('dragging'); });
+      li.addEventListener('dragend', () => li.classList.remove('dragging'));
+      li.addEventListener('dragover', e => { e.preventDefault(); list.insertBefore(document.querySelector('.dragging'), li); });
+      list.appendChild(li);
+    });
+    container.appendChild(el('p', 'ordering-hint', 'Drag items into the correct order:'));
+    container.appendChild(list);
+  }
+
+  function renderDragDropChoices(q, container, state) {
+    // Simple drag-drop: same as ordering but labeled "Match/Arrange"
+    renderOrderingChoices(q, container, state);
+    const hint = container.querySelector('.ordering-hint');
+    if (hint) hint.textContent = 'Drag and drop to arrange:';
+  }
+
+  function getSelectedAnswers(q) {
+    if (q.type === 'ordering' || q.type === 'dragdrop') {
+      return [...$$('#ordering-list .ordering-item')].map(li => li.dataset.letter);
+    }
+    const checked = [...$$('input[name="choice"]:checked')];
+    return checked.map(i => i.value);
+  }
+
+  // ── Submit ────────────────────────────────────────────────────────────────────
+  $('btn-submit')?.addEventListener('click', async () => {
+    const state = QuizEngine.getState();
+    if (!state) return;
+    const q = QuizEngine.currentQuestion();
+    const selected = getSelectedAnswers(q);
+    if (selected.length === 0) { alert('Please select an answer.'); return; }
+
+    const result = await QuizEngine.submitAnswer(selected);
+    if (!result) return;
+
+    if (state.mode === QuizEngine.MODES.EXAM) {
+      // In exam mode, just advance
+      if (state.current < currentQuestions.length - 1) {
+        QuizEngine.next();
+        renderQuestion();
+      } else {
+        finishExam();
+      }
+    } else {
+      showAnswerPanel(q, selected, result.correct, state.mode);
+    }
+  });
+
+  function showAnswerPanel(q, userAnswer, isCorrect, mode) {
+    $('btn-submit').classList.add('hidden');
+    const panel = $('answer-panel');
+    panel.classList.remove('hidden');
+    panel.classList.toggle('correct', isCorrect);
+    panel.classList.toggle('incorrect', !isCorrect);
+
+    $('answer-verdict').textContent = isCorrect ? '✓ Correct!' : '✗ Incorrect';
+    $('answer-verdict').className = `verdict ${isCorrect ? 'correct' : 'incorrect'}`;
+
+    // Correct answer
+    const correctChoices = q.choices.filter(c => q.correctAnswer.includes(c.letter));
+    $('answer-correct').innerHTML = correctChoices.map(c =>
+      `<span class="answer-badge">${escHtml(c.letter)}</span> ${formatText(c.text)}`
+    ).join('<br>');
+
+    // Highlight choices
+    $$('.choice-item').forEach(item => {
+      const letter = item.querySelector('input')?.value;
+      if (!letter) return;
+      item.classList.toggle('choice-correct', q.correctAnswer.includes(letter));
+      item.classList.toggle('choice-wrong', userAnswer.includes(letter) && !q.correctAnswer.includes(letter));
+    });
+    $$('input[name="choice"]').forEach(i => i.disabled = true);
+
+    // Explanation (ONLY from PDF — never generated)
+    const expSection = $('answer-explanation');
+    if (q.explanation) {
+      expSection.innerHTML = `<div class="explanation-header">Official Explanation</div><div class="explanation-body">${formatText(q.explanation)}</div>`;
+    } else {
+      expSection.innerHTML = `<div class="explanation-header">Official Explanation</div><div class="explanation-body no-explanation">No explanation found in the source document for this question.</div>`;
+    }
+
+    // Source verification panel
+    $('source-page-ref').textContent = `Source: Page ${q.sourcePage} · ${q.id}`;
+    $('source-block-text').textContent = q.sourceBlock || 'Source block not available.';
+
+    // Mnemonic
+    const mnemonic = Analytics.generateMnemonic(q.question, correctChoices);
+    const mnemonicEl = $('answer-mnemonic');
+    if (mnemonic) {
+      mnemonicEl.innerHTML = `<div class="mnemonic-header">AI Generated Memory Aid</div><div class="mnemonic-body">${escHtml(mnemonic)}</div>`;
+      mnemonicEl.classList.remove('hidden');
+    } else {
+      mnemonicEl.classList.add('hidden');
+    }
+
+    // AI mnemonic async
+    const apiKey = settings.apiKey;
+    if (apiKey) {
+      Analytics.generateAIMnemonic(q.question, correctChoices, q.explanation, apiKey).then(ai => {
+        if (ai && mnemonicEl) {
+          mnemonicEl.innerHTML = `<div class="mnemonic-header">AI Generated Memory Aid</div><div class="mnemonic-body">${escHtml(ai)}</div>`;
+          mnemonicEl.classList.remove('hidden');
+        }
+      });
+    }
+  }
+
+  // ── Navigation buttons ────────────────────────────────────────────────────────
+  $('btn-prev')?.addEventListener('click', () => { QuizEngine.prev(); renderQuestion(); });
+  $('btn-next')?.addEventListener('click', () => {
+    const state = QuizEngine.getState();
+    if (!state) return;
+    if (state.current >= currentQuestions.length - 1) { finishExam(); return; }
+    QuizEngine.next();
+    renderQuestion();
+  });
+  $('btn-flag')?.addEventListener('click', () => {
+    const q = QuizEngine.currentQuestion();
+    if (!q) return;
+    const flagged = QuizEngine.toggleFlag(q.id);
+    $('btn-flag').classList.toggle('flagged', flagged);
+    $('btn-flag').textContent = flagged ? '⚑ Flagged' : '⚐ Flag';
+  });
+
+  $('btn-end-exam')?.addEventListener('click', () => {
+    if (confirm('End exam and see results?')) finishExam();
+  });
+
+  // ── Finish ────────────────────────────────────────────────────────────────────
+  async function finishExam() {
+    clearInterval(timerInterval);
+    const summary = await QuizEngine.finish();
+    showResults(summary);
+  }
+
+  // ── Results ───────────────────────────────────────────────────────────────────
+  function showResults(stats) {
+    showView('view-results');
+    if (!stats) return;
+
+    $('results-score').textContent = stats.percentage + '%';
+    $('results-correct').textContent = stats.correct;
+    $('results-incorrect').textContent = stats.incorrect;
+    $('results-total').textContent = stats.total;
+    $('results-time').textContent = formatTime(totalTimer);
+
+    const circle = $('score-circle');
+    if (circle) {
+      const deg = Math.round(stats.percentage * 3.6);
+      circle.style.background = `conic-gradient(var(--accent) ${deg}deg, var(--border) ${deg}deg)`;
+    }
+
+    // Weak areas
+    const weakList = $('results-weak-list');
+    if (weakList) {
+      weakList.innerHTML = stats.weakAreas.length
+        ? stats.weakAreas.map(a => `<li>${a.type}: ${a.pct}%</li>`).join('')
+        : '<li>None — great job!</li>';
+    }
+
+    // Most missed
+    const missedList = $('results-missed-list');
+    if (missedList) {
+      missedList.innerHTML = stats.mostMissed.length
+        ? stats.mostMissed.slice(0, 5).map(m => `<li class="missed-item"><span>${escHtml(m.question)}…</span><span class="miss-badge">${m.missCount}×</span></li>`).join('')
+        : '<li>None</li>';
+    }
+
+    $('btn-review-results')?.addEventListener('click', () => startSession(QuizEngine.MODES.REVIEW, {}));
+    $('btn-practice-weak')?.addEventListener('click', () => startSession(QuizEngine.MODES.WEAK));
+    $('btn-back-dashboard-results')?.addEventListener('click', showDashboard);
+  }
+
+  // ── Stats view ────────────────────────────────────────────────────────────────
+  async function showStatsView() {
+    showView('view-stats');
+    const questions = await Storage.getQuestions();
+    if (!questions.length) return;
+    const stats = await Analytics.computeStats(questions);
+    renderStats(stats);
+  }
+
+  function renderStats(stats) {
+    $('stats-total').textContent = stats.total;
+    $('stats-correct').textContent = stats.correct;
+    $('stats-incorrect').textContent = stats.incorrect;
+    $('stats-unanswered').textContent = stats.unanswered;
+    $('stats-pct').textContent = stats.percentage + '%';
+    $('stats-avg-time').textContent = stats.avgTime + 's';
+
+    const typeTable = $('stats-type-table');
+    if (typeTable) {
+      typeTable.innerHTML = Object.entries(stats.typeStats).map(([type, s]) => {
+        const total = s.correct + s.incorrect;
+        const pct = total > 0 ? Math.round((s.correct / total) * 100) : 0;
+        return `<tr><td>${type}</td><td>${s.correct}</td><td>${s.incorrect}</td><td>${pct}%</td></tr>`;
+      }).join('');
+    }
+
+    const weakList = $('stats-weak-list');
+    if (weakList) {
+      weakList.innerHTML = stats.mostMissed.slice(0, 10).map(m =>
+        `<li class="missed-item"><span class="missed-q">${escHtml(m.question)}…</span><span class="miss-badge">${m.missCount}×</span></li>`
+      ).join('') || '<li>No missed questions yet.</li>';
+    }
+  }
+
+  $('btn-back-stats')?.addEventListener('click', showDashboard);
+
+  // ── Search ────────────────────────────────────────────────────────────────────
+  let searchDebounce = null;
+  $('search-input')?.addEventListener('input', e => {
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => performSearch(e.target.value), 300);
+  });
+
+  async function performSearch(query) {
+    const results = await QuizEngine.search(query);
+    const container = $('search-results');
+    if (!container) return;
+    if (!query.trim()) { container.innerHTML = ''; return; }
+    if (!results.length) { container.innerHTML = '<p class="no-results">No questions found.</p>'; return; }
+
+    container.innerHTML = results.map(q => `
+      <div class="search-result-item" data-id="${q.id}">
+        <div class="sr-header"><span class="sr-id">${q.id}</span><span class="sr-type badge-${q.type}">${q.type}</span><span class="sr-page">p.${q.sourcePage}</span></div>
+        <div class="sr-question">${formatText(q.question.substring(0, 150))}${q.question.length > 150 ? '…' : ''}</div>
+        <div class="sr-answer">Answer: <strong>${q.correctAnswer.join(', ')}</strong></div>
+      </div>`).join('');
+
+    $$('.search-result-item').forEach(item => {
+      item.addEventListener('click', async () => {
+        const q = (await Storage.getQuestions()).find(x => x.id === item.dataset.id);
+        if (q) showQuestionModal(q);
+      });
+    });
+  }
+
+  $('btn-back-search')?.addEventListener('click', showDashboard);
+
+  // ── Question detail modal ─────────────────────────────────────────────────────
+  function showQuestionModal(q) {
+    const modal = $('modal-question');
+    $('modal-q-id').textContent = q.id;
+    $('modal-q-type').textContent = q.type;
+    $('modal-q-page').textContent = q.sourcePage;
+    $('modal-q-text').innerHTML = formatText(q.question);
+    $('modal-q-choices').innerHTML = q.choices.map(c =>
+      `<div class="choice-item ${q.correctAnswer.includes(c.letter) ? 'choice-correct' : ''}">
+        <span class="choice-letter">${escHtml(c.letter)}</span>
+        <span>${formatText(c.text)}</span>
+      </div>`).join('');
+    $('modal-q-answer').textContent = q.correctAnswer.join(', ');
+    $('modal-q-explanation').innerHTML = q.explanation ? formatText(q.explanation) : '<em>No explanation in source document.</em>';
+    $('modal-q-source').textContent = q.sourceBlock || 'Not available.';
+    modal.classList.remove('hidden');
+  }
+
+  $('btn-close-modal-q')?.addEventListener('click', () => $('modal-question').classList.add('hidden'));
+
+  // ── Settings ──────────────────────────────────────────────────────────────────
+  $('btn-settings')?.addEventListener('click', () => {
+    settings = Storage.getSettings();
+    $('setting-theme').value = settings.theme;
+    $('setting-api-key').value = settings.apiKey || '';
+    $('modal-settings').classList.remove('hidden');
+  });
+
+  $('btn-save-settings')?.addEventListener('click', () => {
+    settings.theme = $('setting-theme').value;
+    settings.apiKey = $('setting-api-key').value.trim();
+    Storage.saveSettings(settings);
+    applyTheme(settings.theme);
+    $('modal-settings').classList.add('hidden');
+  });
+
+  $('btn-close-settings')?.addEventListener('click', () => $('modal-settings').classList.add('hidden'));
+
+  $('btn-clear-data')?.addEventListener('click', async () => {
+    if (confirm('Clear ALL data including questions, progress, and statistics? This cannot be undone.')) {
+      await Storage.clearAll();
+      showView('view-upload');
+      closeModal('modal-settings');
+    }
+  });
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+
+  // ── Keyboard navigation ───────────────────────────────────────────────────────
+  document.addEventListener('keydown', e => {
+    const activeView = document.querySelector('.view.active');
+    if (!activeView || activeView.id !== 'view-quiz') return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+    if (e.key === 'ArrowRight' || e.key === 'n') { $('btn-next')?.click(); }
+    if (e.key === 'ArrowLeft' || e.key === 'p') { $('btn-prev')?.click(); }
+    if (e.key === 'f') { $('btn-flag')?.click(); }
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('btn-submit')?.click(); }
+    if (e.key >= '1' && e.key <= '6') {
+      const idx = parseInt(e.key) - 1;
+      const inputs = $$('input[name="choice"]');
+      if (inputs[idx]) { inputs[idx].checked = true; inputs[idx].dispatchEvent(new Event('change')); }
+    }
+  });
+
+  // ── Utilities ─────────────────────────────────────────────────────────────────
+  function escHtml(str) {
+    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function formatText(str) {
+    if (!str) return '';
+    return escHtml(str)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\n/g, '<br>');
+  }
+
+  function formatTime(seconds) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    return h > 0 ? `${h}h ${m}m ${s}s` : `${m}m ${s}s`;
+  }
+
+  // ── Navbar links ──────────────────────────────────────────────────────────────
+  $('nav-dashboard')?.addEventListener('click', () => showDashboard());
+  $('nav-upload')?.addEventListener('click', () => showView('view-upload'));
+  $('nav-search')?.addEventListener('click', () => showView('view-search'));
+  $('nav-stats')?.addEventListener('click', showStatsView);
+
+  // ── Source verification toggle ────────────────────────────────────────────────
+  $('btn-toggle-source')?.addEventListener('click', () => {
+    const block = $('source-block-text');
+    if (block) block.classList.toggle('hidden');
+    const btn = $('btn-toggle-source');
+    if (btn) btn.textContent = block?.classList.contains('hidden') ? 'Show' : 'Hide';
+  });
+
+  // ── Back to dashboard from quiz ───────────────────────────────────────────────
+  $('btn-back-quiz')?.addEventListener('click', () => {
+    if (confirm('Leave quiz? Progress is saved.')) {
+      clearInterval(timerInterval);
+      showDashboard();
+    }
+  });
+
+  $('btn-back-dashboard')?.addEventListener('click', showDashboard);
+
+  // ── Init ──────────────────────────────────────────────────────────────────────
+  boot();
+
+})();
