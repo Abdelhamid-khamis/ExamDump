@@ -135,7 +135,7 @@ const Analytics = (() => {
   // ── AI mnemonic via API (optional, if API key provided) ─────────────────────
   const AI_API = {
     endpoint: 'https://api.anthropic.com/v1/messages',
-    model: AI_API.model,
+    model: 'claude-haiku-4-5-20251001',
     version: '2023-06-01'
   };
 

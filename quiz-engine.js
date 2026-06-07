@@ -13,7 +13,6 @@ const QuizEngine = (() => {
     let questions = await Storage.getQuestions();
     const flags = Storage.getFlags();
     const weakIds = Storage.getWeakQuestions();
-    const stats = Storage.getStats();
 
     if (mode === MODES.WEAK) {
       const weakSet = new Set(weakIds);
@@ -165,7 +164,8 @@ const QuizEngine = (() => {
     if (!state) return null;
     state.submitted = true;
     state.endTime = Date.now();
-    const stats = await Analytics.computeStats(state.questions);
+    const allQuestions = await Storage.getQuestions();
+    const stats = await Analytics.computeStats(allQuestions);
     Storage.clearSession();
     const summary = buildSummary(stats);
     state = null;
@@ -197,7 +197,7 @@ const QuizEngine = (() => {
     return questions.filter(item =>
       item.question.toLowerCase().includes(q) ||
       item.choices.some(c => c.text.toLowerCase().includes(q)) ||
-      item.explanation.toLowerCase().includes(q)
+      (item.explanation || '').toLowerCase().includes(q)
     ).slice(0, 50);
   }
 

@@ -304,7 +304,9 @@
 
     // Question type badge
     const typeBadge = { single:'Single Choice', multiple:'Multiple Choice', ordering:'Ordering', dragdrop:'Drag & Drop', image:'Image-Based' };
-    $('question-type-badge').textContent = typeBadge[q.type] || q.type;
+    const badge = $('question-type-badge');
+    badge.textContent = typeBadge[q.type] || q.type;
+    badge.className = `badge badge-${q.type}`;
     $('question-source-page').textContent = `Page ${q.sourcePage}`;
     $('question-id-label').textContent = q.id;
 
@@ -314,8 +316,12 @@
     // Choices
     renderChoices(q, state);
 
-    // Hide answer panel
+    // Hide answer panel; reset source block to visible for each new question
     $('answer-panel').classList.add('hidden');
+    const srcBlock = $('source-block-text');
+    if (srcBlock) srcBlock.classList.remove('hidden');
+    const toggleBtn = $('btn-toggle-source');
+    if (toggleBtn) toggleBtn.textContent = 'Hide';
     $('btn-submit').classList.remove('hidden');
     $('btn-submit').disabled = false;
     $('btn-submit').textContent = 'Submit Answer';
@@ -648,9 +654,12 @@
         : '<li>None</li>';
     }
 
-    $('btn-review-results')?.addEventListener('click', () => startSession(QuizEngine.MODES.REVIEW, {}));
-    $('btn-practice-weak')?.addEventListener('click', () => startSession(QuizEngine.MODES.WEAK));
-    $('btn-back-dashboard-results')?.addEventListener('click', showDashboard);
+    const btnReview = $('btn-review-results');
+    if (btnReview) btnReview.onclick = () => startSession(QuizEngine.MODES.REVIEW, {});
+    const btnWeak = $('btn-practice-weak');
+    if (btnWeak) btnWeak.onclick = () => startSession(QuizEngine.MODES.WEAK);
+    const btnBackResults = $('btn-back-dashboard-results');
+    if (btnBackResults) btnBackResults.onclick = showDashboard;
   }
 
   // ── Stats view ────────────────────────────────────────────────────────────────
@@ -828,8 +837,6 @@
       showDashboard();
     }
   });
-
-  $('btn-back-dashboard')?.addEventListener('click', showDashboard);
 
   // ── Init ──────────────────────────────────────────────────────────────────────
   boot();
