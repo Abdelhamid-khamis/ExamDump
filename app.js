@@ -374,6 +374,16 @@
     }
   }
 
+  // ── Local shuffle (for ordering initial display) ─────────────────────────────
+  function shuffleArr(arr) {
+    const a = [...arr];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
   // ── Drag-and-drop / ordering renderer ────────────────────────────────────────
   function renderOrderingChoices(q, container, state) {
     const isDD = q.type === 'dragdrop';
@@ -397,86 +407,111 @@
     }
 
     // ── Case B: Labeled choices — render draggable list ───────────────────────
-    const hintText = isDD ? 'Drag and drop to arrange:' : 'Drag items into the correct order:';
+    const hintText = isDD
+      ? '<strong>↕ Drag &amp; Drop</strong> — Arrange items into the correct order:'
+      : '<strong>↕ Ordering</strong> — Drag items into the correct order:';
+
+    // Preserve previous answer order; otherwise shuffle so correct order isn't the default
     const order = prevAnswer?.userAnswer?.length
       ? [...prevAnswer.userAnswer]
-      : q.choices.map(c => c.letter);
+      : shuffleArr(q.choices.map(c => c.letter));
 
     container.appendChild(el('p', 'ordering-hint', hintText));
 
-    const list = document.createElement('ol');
-    list.className = 'ordering-list';
+    const list = el('ul', 'ordering-list');
     list.id = 'ordering-list';
 
-    let dragSrc = null;   // the element being dragged — tracked in closure, never via querySelector
+    let dragSrc = null;
 
-    function buildListItems() {
-      list.innerHTML = '';
-      order.forEach(letter => {
-        const choice = q.choices.find(c => c.letter === letter);
-        if (!choice) return;
-
-        const li = document.createElement('li');
-        li.className = 'ordering-item';
-        li.dataset.letter = letter;
-        li.draggable = true;
-        li.innerHTML = `
-          <span class="drag-handle" aria-hidden="true">⠿</span>
-          <span class="ordering-letter">${escHtml(letter)}</span>
-          <span class="ordering-text">${formatText(choice.text)}</span>`;
-
-        li.addEventListener('dragstart', e => {
-          dragSrc = li;
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('text/plain', letter);
-          // Defer so the browser snapshot is taken before opacity drops
-          requestAnimationFrame(() => li.classList.add('dragging'));
-        });
-
-        li.addEventListener('dragend', () => {
-          li.classList.remove('dragging');
-          list.querySelectorAll('.drag-over-top, .drag-over-bottom')
-              .forEach(i => i.classList.remove('drag-over-top', 'drag-over-bottom'));
-          dragSrc = null;
-        });
-
-        li.addEventListener('dragover', e => {
-          e.preventDefault();
-          if (!dragSrc || dragSrc === li) return;
-          e.dataTransfer.dropEffect = 'move';
-
-          // Show indicator above or below based on cursor position
-          const rect = li.getBoundingClientRect();
-          const mid  = rect.top + rect.height / 2;
-          list.querySelectorAll('.drag-over-top, .drag-over-bottom')
-              .forEach(i => i.classList.remove('drag-over-top', 'drag-over-bottom'));
-          li.classList.add(e.clientY < mid ? 'drag-over-top' : 'drag-over-bottom');
-        });
-
-        li.addEventListener('dragleave', () => {
-          li.classList.remove('drag-over-top', 'drag-over-bottom');
-        });
-
-        li.addEventListener('drop', e => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!dragSrc || dragSrc === li) return;
-
-          const rect = li.getBoundingClientRect();
-          const mid  = rect.top + rect.height / 2;
-          if (e.clientY < mid) {
-            list.insertBefore(dragSrc, li);
-          } else {
-            list.insertBefore(dragSrc, li.nextSibling);
-          }
-          li.classList.remove('drag-over-top', 'drag-over-bottom');
-        });
-
-        list.appendChild(li);
+    function updatePositions() {
+      [...list.children].forEach((li, i) => {
+        const pos = li.querySelector('.ordering-pos');
+        if (pos) pos.textContent = i + 1;
       });
     }
 
-    buildListItems();
+    function attachDrag(li, letter) {
+      // ── Desktop drag ───────────────────────────────────────────────────────
+      li.addEventListener('dragstart', e => {
+        dragSrc = li;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', letter);
+        requestAnimationFrame(() => li.classList.add('dragging'));
+      });
+      li.addEventListener('dragend', () => {
+        dragSrc = null;
+        li.classList.remove('dragging');
+        list.querySelectorAll('.drag-over-top,.drag-over-bottom')
+            .forEach(x => x.classList.remove('drag-over-top','drag-over-bottom'));
+        updatePositions();
+      });
+      li.addEventListener('dragover', e => {
+        e.preventDefault();
+        if (!dragSrc || dragSrc === li) return;
+        e.dataTransfer.dropEffect = 'move';
+        const mid = li.getBoundingClientRect().top + li.getBoundingClientRect().height / 2;
+        list.querySelectorAll('.drag-over-top,.drag-over-bottom')
+            .forEach(x => x.classList.remove('drag-over-top','drag-over-bottom'));
+        li.classList.add(e.clientY < mid ? 'drag-over-top' : 'drag-over-bottom');
+      });
+      li.addEventListener('dragleave', () => {
+        li.classList.remove('drag-over-top','drag-over-bottom');
+      });
+      li.addEventListener('drop', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!dragSrc || dragSrc === li) return;
+        const mid = li.getBoundingClientRect().top + li.getBoundingClientRect().height / 2;
+        list.insertBefore(dragSrc, e.clientY < mid ? li : li.nextSibling);
+        li.classList.remove('drag-over-top','drag-over-bottom');
+        updatePositions();
+      });
+
+      // ── Touch drag (mobile) ────────────────────────────────────────────────
+      li.addEventListener('touchstart', () => {
+        li.classList.add('dragging');
+      }, { passive: true });
+      li.addEventListener('touchmove', e => {
+        e.preventDefault();
+        const touch = e.touches[0];
+        const target = document.elementFromPoint(touch.clientX, touch.clientY)?.closest?.('.ordering-item');
+        list.querySelectorAll('.drag-over-top,.drag-over-bottom')
+            .forEach(x => x.classList.remove('drag-over-top','drag-over-bottom'));
+        if (target && target !== li) {
+          const mid = target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
+          target.classList.add(touch.clientY < mid ? 'drag-over-top' : 'drag-over-bottom');
+        }
+      }, { passive: false });
+      li.addEventListener('touchend', e => {
+        li.classList.remove('dragging');
+        list.querySelectorAll('.drag-over-top,.drag-over-bottom')
+            .forEach(x => x.classList.remove('drag-over-top','drag-over-bottom'));
+        const touch = e.changedTouches[0];
+        const target = document.elementFromPoint(touch.clientX, touch.clientY)?.closest?.('.ordering-item');
+        if (target && target !== li) {
+          const mid = target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
+          list.insertBefore(li, touch.clientY < mid ? target : target.nextSibling);
+          updatePositions();
+        }
+      });
+    }
+
+    order.forEach(letter => {
+      const choice = q.choices.find(c => c.letter === letter);
+      if (!choice) return;
+      const li = el('li', 'ordering-item');
+      li.dataset.letter = letter;
+      li.draggable = true;
+      li.innerHTML = `
+        <span class="drag-handle" aria-hidden="true">⠿</span>
+        <span class="ordering-pos">0</span>
+        <span class="ordering-letter">${escHtml(letter)}</span>
+        <span class="ordering-text">${formatText(choice.text)}</span>`;
+      attachDrag(li, letter);
+      list.appendChild(li);
+    });
+
+    updatePositions();
     container.appendChild(list);
   }
 
@@ -540,17 +575,24 @@
       $('answer-verdict').style.color = '';
     }
 
-    // Correct answer
+    // Correct answer display
+    const isOrdering = q.type === 'ordering' || q.type === 'dragdrop';
     const correctChoices = q.choices.filter(c => q.correctAnswer.includes(c.letter));
     if (noLetterAnswer) {
       $('answer-correct').innerHTML = `<em style="color:var(--text3)">Sequence shown in explanation below</em>`;
+    } else if (isOrdering) {
+      // Show numbered correct sequence
+      $('answer-correct').innerHTML = q.correctAnswer.map((l, i) => {
+        const ch = q.choices.find(c => c.letter === l);
+        return `<div class="order-answer-row"><span class="order-pos-badge">${i + 1}</span><span class="answer-badge">${escHtml(l)}</span> ${ch ? formatText(ch.text) : ''}</div>`;
+      }).join('');
     } else {
       $('answer-correct').innerHTML = correctChoices.map(c =>
         `<span class="answer-badge">${escHtml(c.letter)}</span> ${formatText(c.text)}`
       ).join('<br>');
     }
 
-    // Highlight choices
+    // Highlight standard choice items
     $$('.choice-item').forEach(item => {
       const letter = item.querySelector('input')?.value;
       if (!letter) return;
@@ -558,6 +600,24 @@
       item.classList.toggle('choice-wrong', userAnswer.includes(letter) && !q.correctAnswer.includes(letter));
     });
     $$('input[name="choice"]').forEach(i => i.disabled = true);
+
+    // Lock and grade ordering/dragdrop items
+    if (isOrdering) {
+      const orderItems = [...$$('#ordering-list .ordering-item')];
+      orderItems.forEach(li => {
+        li.draggable = false;
+        li.style.cursor = 'default';
+      });
+      // Grade by position when correct answer has explicit letter sequence
+      if (q.correctAnswer.length > 0 && Array.isArray(userAnswer) && userAnswer.length > 0 &&
+          !userAnswer.includes('__explanation__')) {
+        orderItems.forEach((li, i) => {
+          const inCorrectPos = q.correctAnswer[i] === li.dataset.letter;
+          li.classList.toggle('ordering-correct', inCorrectPos);
+          li.classList.toggle('ordering-wrong', !inCorrectPos);
+        });
+      }
+    }
 
     // Explanation (ONLY from PDF — never generated)
     const expSection = $('answer-explanation');
