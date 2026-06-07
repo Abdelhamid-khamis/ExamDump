@@ -106,8 +106,12 @@ const Extractor = (() => {
     return RX.choiceStrict.exec(text) || RX.choiceLoose.exec(text);
   }
 
-  function detectType(questionText, answerCount, allText) {
-    const combined = (questionText + ' ' + allText).toLowerCase();
+  // questionText + choice texts only — never explanation/rawBlock.
+  // Many PDFs have "drag and drop" in the explanation of a nearby question;
+  // including it causes single-choice questions to be misclassified.
+  function detectType(questionText, choices, answerCount) {
+    const choiceText = choices.map(c => c.text).join(' ');
+    const combined   = (questionText + ' ' + choiceText).toLowerCase();
     if (RX.dragHint.test(combined))  return 'dragdrop';
     if (RX.orderHint.test(combined)) return 'ordering';
     if (RX.imageHint.test(combined)) return 'image';
@@ -219,8 +223,7 @@ const Extractor = (() => {
 
     const questionText = questionLines.join(' ').trim();
     const answers      = parseAnswers(answerRaw);
-    const fullText     = lines.map(l => l.text).join(' ');
-    const type         = detectType(questionText, answers.length, fullText);
+    const type         = detectType(questionText, choices, answers.length);
 
     // ── Validation ────────────────────────────────────────────────────────────
     if (!questionText) {
@@ -253,7 +256,7 @@ const Extractor = (() => {
         question:      questionText,
         choices:       choices.map(c => ({ ...c })),
         correctAnswer: answers,          // [] for ordering/drag-drop with blank Answer:
-        explanation:   explanationLines.join(' ').trim(),
+        explanation:   explanationLines.join('\n').trim(),
         sourcePage:    startPage,
         sourceBlock:   sourceLines.join('\n').trim(),
         rawBlock:      lines.map(l => l.text).join('\n')

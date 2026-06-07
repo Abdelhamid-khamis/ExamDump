@@ -355,13 +355,21 @@ details li { margin: 3px 0; color: var(--text2); }
   cursor: grab; user-select: none; transition: var(--transition);
 }
 .ordering-item:hover { border-color: var(--accent); }
-.ordering-item.dragging { opacity: 0.5; }
-.drag-handle { color: var(--text3); font-size: 16px; cursor: grab; }
+.ordering-item.dragging { opacity: 0.4; cursor: grabbing; }
+.ordering-item.drag-over-top    { border-top: 3px solid var(--accent); }
+.ordering-item.drag-over-bottom { border-bottom: 3px solid var(--accent); }
+.drag-handle { color: var(--text3); font-size: 16px; cursor: grab; flex-shrink: 0; }
 .ordering-letter {
   min-width: 26px; height: 26px; border-radius: 50%;
   background: var(--accent-light); color: var(--accent);
   display: flex; align-items: center; justify-content: center;
-  font-weight: 700; font-size: 13px;
+  font-weight: 700; font-size: 13px; flex-shrink: 0;
+}
+.ordering-text { flex: 1; font-size: 14px; line-height: 1.5; }
+.ordering-no-choices {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 20px 18px;
+  text-align: center;
 }
 .image-note {
   background: var(--warning-light); color: var(--warning);

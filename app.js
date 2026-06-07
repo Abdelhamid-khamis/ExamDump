@@ -368,40 +368,123 @@
     }
   }
 
+  // ── Drag-and-drop / ordering renderer ────────────────────────────────────────
   function renderOrderingChoices(q, container, state) {
+    const isDD = q.type === 'dragdrop';
     const prevAnswer = state.answers[q.id];
-    const items = prevAnswer ? [...prevAnswer.userAnswer] : q.choices.map(c => c.letter);
 
-    const list = el('ul', 'ordering-list');
+    // ── Case A: No labeled choices — sequence lives in the explanation ─────────
+    if (q.choices.length === 0) {
+      const hint = isDD ? 'Drag-and-drop / sequence question' : 'Ordering question';
+      container.innerHTML = `
+        <div class="ordering-no-choices">
+          <p><strong>${hint}</strong></p>
+          <p class="text-muted" style="margin-top:6px">
+            The correct sequence for this question is shown in the
+            <strong>Official Explanation</strong> after you submit.
+          </p>
+          <p class="text-muted" style="margin-top:4px;font-size:13px">
+            Click <strong>Submit Answer</strong> to reveal it.
+          </p>
+        </div>`;
+      return;
+    }
+
+    // ── Case B: Labeled choices — render draggable list ───────────────────────
+    const hintText = isDD ? 'Drag and drop to arrange:' : 'Drag items into the correct order:';
+    const order = prevAnswer?.userAnswer?.length
+      ? [...prevAnswer.userAnswer]
+      : q.choices.map(c => c.letter);
+
+    container.appendChild(el('p', 'ordering-hint', hintText));
+
+    const list = document.createElement('ol');
+    list.className = 'ordering-list';
     list.id = 'ordering-list';
-    items.forEach(letter => {
-      const choice = q.choices.find(c => c.letter === letter);
-      if (!choice) return;
-      const li = el('li', 'ordering-item', `<span class="drag-handle">⠿</span><span class="ordering-letter">${escHtml(letter)}</span><span>${formatText(choice.text)}</span>`);
-      li.dataset.letter = letter;
-      li.draggable = true;
-      li.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', letter); li.classList.add('dragging'); });
-      li.addEventListener('dragend', () => li.classList.remove('dragging'));
-      li.addEventListener('dragover', e => { e.preventDefault(); list.insertBefore(document.querySelector('.dragging'), li); });
-      list.appendChild(li);
-    });
-    container.appendChild(el('p', 'ordering-hint', 'Drag items into the correct order:'));
+
+    let dragSrc = null;   // the element being dragged — tracked in closure, never via querySelector
+
+    function buildListItems() {
+      list.innerHTML = '';
+      order.forEach(letter => {
+        const choice = q.choices.find(c => c.letter === letter);
+        if (!choice) return;
+
+        const li = document.createElement('li');
+        li.className = 'ordering-item';
+        li.dataset.letter = letter;
+        li.draggable = true;
+        li.innerHTML = `
+          <span class="drag-handle" aria-hidden="true">⠿</span>
+          <span class="ordering-letter">${escHtml(letter)}</span>
+          <span class="ordering-text">${formatText(choice.text)}</span>`;
+
+        li.addEventListener('dragstart', e => {
+          dragSrc = li;
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', letter);
+          // Defer so the browser snapshot is taken before opacity drops
+          requestAnimationFrame(() => li.classList.add('dragging'));
+        });
+
+        li.addEventListener('dragend', () => {
+          li.classList.remove('dragging');
+          list.querySelectorAll('.drag-over-top, .drag-over-bottom')
+              .forEach(i => i.classList.remove('drag-over-top', 'drag-over-bottom'));
+          dragSrc = null;
+        });
+
+        li.addEventListener('dragover', e => {
+          e.preventDefault();
+          if (!dragSrc || dragSrc === li) return;
+          e.dataTransfer.dropEffect = 'move';
+
+          // Show indicator above or below based on cursor position
+          const rect = li.getBoundingClientRect();
+          const mid  = rect.top + rect.height / 2;
+          list.querySelectorAll('.drag-over-top, .drag-over-bottom')
+              .forEach(i => i.classList.remove('drag-over-top', 'drag-over-bottom'));
+          li.classList.add(e.clientY < mid ? 'drag-over-top' : 'drag-over-bottom');
+        });
+
+        li.addEventListener('dragleave', () => {
+          li.classList.remove('drag-over-top', 'drag-over-bottom');
+        });
+
+        li.addEventListener('drop', e => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!dragSrc || dragSrc === li) return;
+
+          const rect = li.getBoundingClientRect();
+          const mid  = rect.top + rect.height / 2;
+          if (e.clientY < mid) {
+            list.insertBefore(dragSrc, li);
+          } else {
+            list.insertBefore(dragSrc, li.nextSibling);
+          }
+          li.classList.remove('drag-over-top', 'drag-over-bottom');
+        });
+
+        list.appendChild(li);
+      });
+    }
+
+    buildListItems();
     container.appendChild(list);
   }
 
   function renderDragDropChoices(q, container, state) {
-    // Simple drag-drop: same as ordering but labeled "Match/Arrange"
     renderOrderingChoices(q, container, state);
-    const hint = container.querySelector('.ordering-hint');
-    if (hint) hint.textContent = 'Drag and drop to arrange:';
   }
 
   function getSelectedAnswers(q) {
     if (q.type === 'ordering' || q.type === 'dragdrop') {
+      // No-choice explanation questions: return a sentinel so the submit guard passes
+      if (q.choices.length === 0) return ['__explanation__'];
       return [...$$('#ordering-list .ordering-item')].map(li => li.dataset.letter);
     }
-    const checked = [...$$('input[name="choice"]:checked')];
-    return checked.map(i => i.value);
+    return [...$$('input[name="choice"]:checked')].map(i => i.value);
   }
 
   // ── Submit ────────────────────────────────────────────────────────────────────
@@ -410,9 +493,11 @@
     if (!state) return;
     const q = QuizEngine.currentQuestion();
     const selected = getSelectedAnswers(q);
+    const isExplanationOnly = selected.length === 1 && selected[0] === '__explanation__';
     if (selected.length === 0) { alert('Please select an answer.'); return; }
 
-    const result = await QuizEngine.submitAnswer(selected);
+    // For explanation-only ordering questions, record [] as the answer (checkAnswer returns true for [])
+    const result = await QuizEngine.submitAnswer(isExplanationOnly ? [] : selected);
     if (!result) return;
 
     if (state.mode === QuizEngine.MODES.EXAM) {
