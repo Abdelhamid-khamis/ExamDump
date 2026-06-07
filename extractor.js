@@ -61,25 +61,26 @@ const Extractor = (() => {
     imageHint: /(?:\[image\]|<image>|see\s+exhibit|refer\s+to\s+exhibit|exhibit\s+below|figure\s*\d)/i,
 
     // ── Noise lines to discard (watermarks, footers, cover-page text) ─────────
+    // NOTE: built with 'i' flag so case-specific flags on individual patterns are honoured
     ignore: new RegExp([
       /^https?:\/\//,
       /^h\s?ps?s?:\/\//,                             // broken "h ps://" from PDF extraction
-      /^(?:the\s+)?safer\s*,?\s*easier\s+way/i,      // certqueen watermark
-      /^it\s+certification\s+exams?\s+provider/i,
-      /^we\s*offer\s*free/i,
-      /^question\s+bank\s*$/i,
-      /^exam\s+dump\s*$/i,
-      /^all\s+rights\s+reserved/i,
+      /^(?:the\s+)?safer\s*,?\s*easier\s+way/,       // certqueen watermark
+      /^it\s+certification\s+exams?\s+provider/,
+      /^we\s*offer\s*free/,
+      /^question\s+bank\s*$/,
+      /^exam\s+dump\s*$/,
+      /^all\s+rights\s+reserved/,
       /^\d{1,3}\s+\/\s+\d{2,}/,                      // "2 / 39" page counter
-      /^\d{1,3}\s+of\s+\d{2,}/i,                     // "2 of 39" page counter
-      /^passleader\.com/i,
-      /^certbolt\.com/i,
-      /^certqueen\.com/i,
-      /^itexamanswers\.net/i,
-      /^actualtests\.com/i,
-      /^braindumps?\.\w/i,
+      /^\d{1,3}\s+of\s+\d{2,}/,                      // "2 of 39" page counter
+      /^passleader\.com/,
+      /^certbolt\.com/,
+      /^certqueen\.com/,
+      /^itexamanswers\.net/,
+      /^actualtests\.com/,
+      /^braindumps?\.\w/,
       /^\-{5,}|={5,}|_{5,}|\*{5,}$/,
-    ].map(r => r.source).join('|'))
+    ].map(r => r.source).join('|'), 'i')
   };
 
   // ── Number word → digit ─────────────────────────────────────────────────────
@@ -104,6 +105,53 @@ const Extractor = (() => {
 
   function matchChoice(text) {
     return RX.choiceStrict.exec(text) || RX.choiceLoose.exec(text);
+  }
+
+  // ── Extract ordered steps from explanation text ─────────────────────────────
+  // Many certqueen/PassLeader PDFs don't label ordering steps as A/B/C choices.
+  // Instead the correct sequence is listed under a header like
+  //   "Configuration Sequence (in order):"  or  "Answer (Correct Order):"
+  // This function finds that list and synthesises labeled choices from it.
+  function extractStepsFromExplanation(explanationText) {
+    if (!explanationText) return null;
+    const lines = explanationText.split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.length < 2) return null;
+
+    // Optional header e.g. "Configuration Sequence (in order):" or "...(in order):"
+    // Use [):]*  so it handles trailing "):" (two closing chars after "in order")
+    const headerRx = /(?:correct order|in order)[):]*\s*$/i;
+    let startIdx = 0;
+    const headerIdx = lines.findIndex(l => headerRx.test(l));
+    if (headerIdx >= 0) startIdx = headerIdx + 1;
+
+    // Lines that clearly begin an explanation paragraph — stop here
+    const stopRx = /^(?:You |This |By |With |After |Next[, ]|First[, ]|Then[, ]|Finally[, ]|Because |Since |Note |While |However |Additionally |Moreover |Therefore |Thus )/i;
+
+    // Imperative verbs that make a long line acceptable as a step instruction
+    const stepVerbRx = /^(?:create|run|apply|verify|select|open|choose|configure|review|define|grant|assign|deactivate|confirm|delete|install|deploy|enable|disable|set|add|remove|navigate|click|launch|enter|specify|update|modify|access|download|upload|register|activate|validate|check|complete|restart|stop|start)\b/i;
+
+    const LETTERS = 'ABCDEFGHIJ';
+    const steps   = [];
+    let i = startIdx;
+
+    while (i < lines.length && steps.length < 10) {
+      let line = lines[i++];
+      if (!line) continue;
+
+      // Join PDF word-break continuation lines (e.g. "…--backup-\nlocation-config…")
+      if (line.endsWith('-') && i < lines.length && lines[i]) {
+        line = line + lines[i++];
+      }
+
+      if (RX.ignore.test(line)) continue;                         // skip watermarks / noise
+      if (stopRx.test(line)) break;                               // clear prose opener
+      if (line.length > 85 && !stepVerbRx.test(line)) break;     // long non-imperative line
+
+      steps.push(line);
+    }
+
+    if (steps.length < 2) return null;
+    return steps.map((text, idx) => ({ letter: LETTERS[idx], text }));
   }
 
   // questionText + choice texts only — never explanation/rawBlock.
@@ -222,8 +270,21 @@ const Extractor = (() => {
     }
 
     const questionText = questionLines.join(' ').trim();
-    const answers      = parseAnswers(answerRaw);
+    let   answers      = parseAnswers(answerRaw);
     const type         = detectType(questionText, choices, answers.length);
+
+    // ── Synthesise choices from explanation for ordering/dragdrop with no choices ─
+    // certqueen/PassLeader embeds the correct step sequence in the explanation block
+    // rather than listing labeled A/B/C choices in the question body.
+    if ((type === 'ordering' || type === 'dragdrop') &&
+        choices.length === 0 && answers.length === 0 && explanationLines.length > 0) {
+      const synth = extractStepsFromExplanation(explanationLines.join('\n'));
+      if (synth) {
+        for (const c of synth) choices.push(c);
+        for (const c of synth) answers.push(c.letter);
+        answerIsBlank = false;
+      }
+    }
 
     // ── Validation ────────────────────────────────────────────────────────────
     if (!questionText) {

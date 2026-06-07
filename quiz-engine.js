@@ -124,10 +124,17 @@ const QuizEngine = (() => {
   // ── Check answer ─────────────────────────────────────────────────────────────
   function checkAnswer(userAnswer, question) {
     const correct = question.correctAnswer;
-    // Ordering/drag-drop questions with no letter answers — always accepted
-    // (the correct sequence is shown via the explanation)
+    // Ordering/drag-drop with no letter answers — always accepted (sequence in explanation)
     if (correct.length === 0) return true;
     if (!Array.isArray(userAnswer)) userAnswer = [userAnswer];
+
+    // Ordering/drag-drop: exact sequence must match (order matters)
+    if (question.type === 'ordering' || question.type === 'dragdrop') {
+      if (userAnswer.length !== correct.length) return false;
+      return userAnswer.every((v, i) => v === correct[i]);
+    }
+
+    // Multiple/single choice: order doesn't matter, just the set
     const sortedUser    = [...userAnswer].sort();
     const sortedCorrect = [...correct].sort();
     return sortedUser.length === sortedCorrect.length &&
