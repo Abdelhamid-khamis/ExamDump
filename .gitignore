@@ -13,3 +13,10 @@ Thumbs.db
 # Editor
 .vscode/
 .idea/
+
+# Node
+node_modules/
+
+# Playwright
+playwright-report/
+test-results/
