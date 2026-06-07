@@ -1,6 +1,5 @@
 # Test and dev artifacts
 test_extractor.js
-generate_sample_pdf.py
 sample_vmware_exam.pdf
 
 # Exam dump PDFs — never commit

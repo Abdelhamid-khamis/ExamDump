@@ -28,6 +28,9 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install chromium --with-deps
 
+      - name: Generate fixture PDF
+        run: python3 generate_sample_pdf.py
+
       - name: Run Playwright E2E tests
         run: npm run test:e2e
 

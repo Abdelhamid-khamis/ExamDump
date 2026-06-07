@@ -145,6 +145,7 @@ const Extractor = (() => {
 
       if (RX.ignore.test(line)) continue;                         // skip watermarks / noise
       if (stopRx.test(line)) break;                               // clear prose opener
+      if (/ because /i.test(line)) break;                         // explanatory clause
       if (line.length > 85 && !stepVerbRx.test(line)) break;     // long non-imperative line
 
       steps.push(line);
