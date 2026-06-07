@@ -125,8 +125,11 @@ const QuizEngine = (() => {
   // ── Check answer ─────────────────────────────────────────────────────────────
   function checkAnswer(userAnswer, question) {
     const correct = question.correctAnswer;
+    // Ordering/drag-drop questions with no letter answers — always accepted
+    // (the correct sequence is shown via the explanation)
+    if (correct.length === 0) return true;
     if (!Array.isArray(userAnswer)) userAnswer = [userAnswer];
-    const sortedUser = [...userAnswer].sort();
+    const sortedUser    = [...userAnswer].sort();
     const sortedCorrect = [...correct].sort();
     return sortedUser.length === sortedCorrect.length &&
            sortedUser.every((v, i) => v === sortedCorrect[i]);

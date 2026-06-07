@@ -432,17 +432,32 @@
     $('btn-submit').classList.add('hidden');
     const panel = $('answer-panel');
     panel.classList.remove('hidden');
-    panel.classList.toggle('correct', isCorrect);
-    panel.classList.toggle('incorrect', !isCorrect);
 
-    $('answer-verdict').textContent = isCorrect ? '✓ Correct!' : '✗ Incorrect';
-    $('answer-verdict').className = `verdict ${isCorrect ? 'correct' : 'incorrect'}`;
+    // Ordering / drag-drop with no letter answers — always show as "see explanation"
+    const noLetterAnswer = (q.type === 'ordering' || q.type === 'dragdrop') && q.correctAnswer.length === 0;
+
+    panel.classList.toggle('correct', !noLetterAnswer && isCorrect);
+    panel.classList.toggle('incorrect', !noLetterAnswer && !isCorrect);
+
+    if (noLetterAnswer) {
+      $('answer-verdict').textContent = 'See Correct Sequence Below';
+      $('answer-verdict').className = 'verdict';
+      $('answer-verdict').style.color = 'var(--accent)';
+    } else {
+      $('answer-verdict').textContent = isCorrect ? '✓ Correct!' : '✗ Incorrect';
+      $('answer-verdict').className = `verdict ${isCorrect ? 'correct' : 'incorrect'}`;
+      $('answer-verdict').style.color = '';
+    }
 
     // Correct answer
     const correctChoices = q.choices.filter(c => q.correctAnswer.includes(c.letter));
-    $('answer-correct').innerHTML = correctChoices.map(c =>
-      `<span class="answer-badge">${escHtml(c.letter)}</span> ${formatText(c.text)}`
-    ).join('<br>');
+    if (noLetterAnswer) {
+      $('answer-correct').innerHTML = `<em style="color:var(--text3)">Sequence shown in explanation below</em>`;
+    } else {
+      $('answer-correct').innerHTML = correctChoices.map(c =>
+        `<span class="answer-badge">${escHtml(c.letter)}</span> ${formatText(c.text)}`
+      ).join('<br>');
+    }
 
     // Highlight choices
     $$('.choice-item').forEach(item => {
