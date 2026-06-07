@@ -83,14 +83,19 @@
     if (file) handleFileUpload(file);
   });
 
+  // Keep parsed PDF in memory so we can show raw text on failure
+  let _lastParsed = null;
+
   async function handleFileUpload(file) {
     showProgress('Initializing PDF parser…', 0);
     showView('view-extracting');
+    _lastParsed = null;
     try {
       // Parse PDF
       const parsed = await PDFParser.parse(file, (page, total) => {
         showProgress(`Extracting text… page ${page}/${total}`, Math.round((page / total) * 50));
       });
+      _lastParsed = parsed;
 
       showProgress('Analyzing questions…', 55);
 
@@ -102,7 +107,7 @@
       showProgress('Saving question bank…', 97);
 
       if (result.questions.length === 0) {
-        showExtractionError('No valid questions could be extracted from this PDF. Make sure the file is a text-based exam dump (not scanned images) with clear Answer: labels.');
+        showExtractionError(null, result.report, parsed);
         return;
       }
 
@@ -111,7 +116,7 @@
       showExtractionReport(result.report);
 
     } catch (err) {
-      showExtractionError(err.message);
+      showExtractionError(err.message, null, _lastParsed);
     }
   }
 
@@ -122,16 +127,57 @@
     if (label) label.textContent = msg;
   }
 
-  function showExtractionError(msg) {
+  function showExtractionError(msg, extractReport, parsedPDF) {
     showView('view-extracting');
-    $('extraction-status')?.classList.add('error');
     showProgress('Extraction failed', 0);
-    const report = $('extraction-report');
-    if (report) {
-      report.innerHTML = `<div class="error-box"><strong>Error:</strong> ${escHtml(msg)}</div>
-      <button class="btn btn-secondary" id="btn-try-again">Try Another File</button>`;
-      $('btn-try-again')?.addEventListener('click', () => showView('view-upload'));
+    const container = $('extraction-report');
+    if (!container) return;
+
+    // Build human-readable diagnosis
+    let diagnosis = msg
+      ? `<div class="error-box"><strong>PDF Error:</strong> ${escHtml(msg)}</div>`
+      : `<div class="error-box">
+           <strong>No questions extracted.</strong>
+           The PDF was read successfully but no question blocks matching a known format were found.
+         </div>`;
+
+    // Show skip reasons if any
+    let skipHtml = '';
+    if (extractReport?.skipReasons?.length) {
+      skipHtml = `<details open><summary style="color:var(--warning)">${extractReport.skipReasons.length} block(s) found but skipped</summary>
+        <ul>${extractReport.skipReasons.map(r => `<li>${escHtml(r)}</li>`).join('')}</ul>
+      </details>`;
     }
+
+    // Format hints
+    const hints = `
+      <div class="debug-hints">
+        <p><strong>Common causes &amp; fixes:</strong></p>
+        <ul>
+          <li>Questions must be numbered: <code>1.</code> <code>QUESTION 1</code> <code>Q1.</code> <code>1)</code></li>
+          <li>Each question must have an answer line: <code>Answer: B</code> or <code>Correct Answer: B</code></li>
+          <li>Scanned / image PDFs cannot be parsed — the PDF must contain selectable text</li>
+          <li>Password-protected PDFs are not supported</li>
+        </ul>
+      </div>`;
+
+    // Raw text preview — the most useful debugging tool
+    let rawHtml = '';
+    if (parsedPDF) {
+      const preview = Extractor.rawTextPreview(parsedPDF, 150);
+      rawHtml = `
+        <details>
+          <summary style="color:var(--accent)">📄 Raw extracted text (first 150 lines) — check format here</summary>
+          <pre class="raw-preview">${escHtml(preview)}</pre>
+        </details>`;
+    }
+
+    container.innerHTML = diagnosis + skipHtml + hints + rawHtml + `
+      <div class="report-actions" style="margin-top:16px">
+        <button class="btn btn-primary" id="btn-try-again">Try Another File</button>
+      </div>`;
+
+    $('btn-try-again')?.addEventListener('click', () => showView('view-upload'));
   }
 
   function showExtractionReport(report) {

@@ -189,6 +189,21 @@ details li { margin: 3px 0; color: var(--text2); }
   background: var(--error-light); color: var(--error);
   border-radius: var(--radius); padding: 14px; margin: 16px 0;
 }
+.raw-preview {
+  font-family: var(--font-mono); font-size: 11px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 4px; padding: 12px; white-space: pre-wrap;
+  max-height: 360px; overflow-y: auto; color: var(--text2);
+  line-height: 1.5; margin-top: 8px;
+}
+.debug-hints {
+  background: var(--warning-light); color: var(--text);
+  border-radius: var(--radius); padding: 14px; margin: 12px 0;
+  font-size: 13px;
+}
+.debug-hints ul { padding-left: 18px; margin-top: 6px; }
+.debug-hints li { margin: 4px 0; }
+.debug-hints code { background: var(--surface); padding: 1px 5px; border-radius: 3px; font-family: var(--font-mono); }
 
 /* ═══════════════════════════════════════════════════════════════════════════════
    RESUME VIEW
